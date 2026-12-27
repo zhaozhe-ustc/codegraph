@@ -50,6 +50,29 @@ describe('resolution file reads', () => {
     expect(context.readFile('small.ts')).toBe('export const answer = 42;\n');
   });
 
+  it('bounds both hits and misses in the fileContains cache by the resolver budget', () => {
+    vi.stubEnv('CODEGRAPH_RESOLVER_CACHE_SIZE', '2');
+    try {
+      const limited = new ReferenceResolver(root, cg.queries);
+      const ctx = limited.getResolutionContext();
+      fs.writeFileSync(path.join(root, 'flags.h'), '#define FAST 1\n');
+      const read = vi.spyOn(fs, 'readFileSync');
+      expect(ctx.fileContains!('flags.h', 'FAST')).toBe(true);
+      expect(ctx.fileContains!('flags.h', 'OLD')).toBe(false);
+      expect(ctx.fileContains!('flags.h', 'FAST')).toBe(true);
+      expect(ctx.fileContains!('flags.h', 'NEW')).toBe(false);
+      expect(ctx.fileContains!('flags.h', 'NEW')).toBe(false);
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(ctx.fileContains!('flags.h', 'OLD')).toBe(false);
+      expect(read).toHaveBeenCalledTimes(4);
+      limited.clearCaches();
+      expect(ctx.fileContains!('flags.h', 'OLD')).toBe(false);
+      expect(read).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('rejects an oversized package archive before decoding and caches the rejection', () => {
     const relative = sparseArchive();
     const read = vi.spyOn(fs, 'readFileSync');

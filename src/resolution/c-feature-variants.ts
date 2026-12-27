@@ -42,6 +42,7 @@ interface Memo {
   components: Map<string, string>;
   /** The project's C and C++ files, once. */
   cFiles: string[] | null;
+  index?: ComponentDefines;
   /** `${flag}\0${component}` → whether a C or C++ file of the component `#define`s it. */
   defines: Map<string, boolean>;
   /** Flag → the build-file test for its name. */
@@ -293,13 +294,78 @@ function componentOf(dir: string, context: ResolutionContext, memo: Memo): strin
   return component;
 }
 
-/** Does a C or C++ file under `component` `#define` `name`? Read only from files whose bytes hold the name. */
+/**
+ * A missing flag in a large component used to probe every file for every
+ * flag. Index only definitions, once per file. A component includes nested
+ * components, so keep the defining directories even after consuming a subtree.
+ */
+class ComponentDefines {
+  /** Unvisited children by directory prefix. Only directory names end in '/'. */
+  private readonly pending = new Map<string, string[]>();
+  private readonly locations = new Map<string, string | string[]>();
+
+  constructor(files: string[]) {
+    for (const file of files) {
+      let child = file;
+      for (;;) {
+        const parent = child.slice(0, child.lastIndexOf('/', child.length - 2) + 1);
+        const siblings = this.pending.get(parent);
+        if (siblings) {
+          siblings.push(child);
+          break;
+        }
+        this.pending.set(parent, [child]);
+        if (!parent) break;
+        child = parent;
+      }
+    }
+  }
+
+  has(name: string, prefix: string, context: ResolutionContext): boolean {
+    if (this.pending.has(prefix)) this.scan(prefix, context);
+    const dirs = this.locations.get(name);
+    return typeof dirs === 'string' ? dirs.startsWith(prefix) : dirs?.some(dir => dir.startsWith(prefix)) ?? false;
+  }
+
+  private scan(prefix: string, context: ResolutionContext): void {
+    const children = this.pending.get(prefix);
+    if (!children) return;
+    this.pending.delete(prefix);
+    for (const child of children) {
+      if (child.endsWith('/')) {
+        this.scan(child, context);
+        continue;
+      }
+      // Match the small-project raw text test, including function-like macros.
+      const text = context.readFile(child) ?? '';
+      const define = /^[ \t]*#[ \t]*define[ \t]+(\w+)/gm;
+      for (let match; (match = define.exec(text)); ) {
+        const name = match[1]!;
+        const dirs = this.locations.get(name);
+        if (dirs === undefined) {
+          // Detach the ASCII capture so it cannot retain the entire file.
+          this.locations.set(Buffer.from(name, 'latin1').toString('latin1'), prefix);
+        } else if (typeof dirs === 'string') {
+          if (dirs !== prefix) this.locations.set(name, [dirs, prefix]);
+        } else if (dirs[dirs.length - 1] !== prefix) {
+          dirs.push(prefix);
+        }
+      }
+    }
+  }
+}
+
+/** Does a C or C++ file under the component define this flag? */
 function isDefinedIn(name: string, component: string, context: ResolutionContext, memo: Memo): boolean {
+  memo.cFiles ??= context.getAllFiles().filter((file) => C_FAMILY_FILE.test(file));
+  const prefix = component ? `${component}/` : '';
+  if (memo.cFiles.length > 32) {
+    memo.index ??= new ComponentDefines(memo.cFiles);
+    return memo.index.has(name, prefix, context);
+  }
   const key = `${name}\0${component}`;
   const hit = memo.defines.get(key);
   if (hit !== undefined) return hit;
-  memo.cFiles ??= context.getAllFiles().filter((file) => C_FAMILY_FILE.test(file));
-  const prefix = component ? `${component}/` : '';
   const define = new RegExp(`^[ \\t]*#[ \\t]*define[ \\t]+${escapeRegExp(name)}\\b`, 'm');
   const defined = memo.cFiles.some((file) =>
     file.startsWith(prefix) &&

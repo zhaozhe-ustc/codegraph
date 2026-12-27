@@ -541,7 +541,7 @@ export class ReferenceResolver {
   // Filesystem existence probes behind context.fileExists (paths not in knownFiles).
   private fileExistsMemo = new Map<string, boolean>();
   /** By file and needle, whether the file holds the needle (fileContains); dropped with the content cache. */
-  private fileContainsMemo = new Map<string, boolean>();
+  private fileContainsMemo: LRUCache<string, boolean>;
   private knownNames: Set<string> | null = null; // all known symbol names for fast pre-filtering
   private knownFiles: Set<string> | null = null;
   private cachesWarmed = false;
@@ -595,6 +595,7 @@ export class ReferenceResolver {
     const contentLimit = Math.max(64, Math.floor(limit / 5));
     this.nodeCache = new LRUCache(limit);
     this.fileCache = new LRUCache(contentLimit);
+    this.fileContainsMemo = new LRUCache(limit);
     this.importMappingCache = new LRUCache(limit);
     this.reExportCache = new LRUCache(limit);
     this.nameCache = new LRUCache(limit);
