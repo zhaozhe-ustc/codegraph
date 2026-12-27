@@ -7,7 +7,7 @@ import * as path from 'path';
 
 const windows = process.platform === 'win32';
 const bash = windows
-  ? path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git/bin/bash.exe')
+  ? process.env.CODEGRAPH_TEST_BASH || path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git/bin/bash.exe')
   : 'bash';
 const recipe = fs.readFileSync(path.resolve('scripts/build-bundle.sh'), 'utf8');
 // Execute the release recipe itself, without downloading Node or rebuilding the UI.
@@ -74,6 +74,35 @@ afterEach(() => {
 });
 
 describe('bundled launchers (#1278)', () => {
+  it.runIf(windows || process.platform === 'linux')('preserves Linux entry point modes when packaging on NTFS', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph archive '));
+    roots.push(root);
+    const work = windows ? '$(cygpath -u "$1")' : '$1';
+    // Use the Git Bash archive path on GNU tar even on a Linux test runner.
+    const result = shell(`set -eu
+WORK="${work}"
+OUT="$WORK/release"
+OSFAM=linux
+TARGET=linux-x64
+STAGE="$WORK/codegraph-$TARGET"
+mkdir -p "$STAGE/bin" "$STAGE/lib"
+printf runtime > "$STAGE/node"
+printf launcher > "$STAGE/bin/codegraph"
+printf payload > "$STAGE/lib/data"
+chmod 0644 "$STAGE/node" "$STAGE/bin/codegraph" "$STAGE/lib/data"
+uname() { echo MINGW64_NT; }
+${archiveRecipe}
+tar -tvzf "$ARCHIVE"
+`, [root]);
+    expect(result.status, result.stderr || String(result.error)).toBe(0);
+    const files = result.stdout.split(/\r?\n/).filter(line => line.startsWith('-'));
+    expect(files).toHaveLength(3);
+    for (const name of ['node', 'bin/codegraph']) {
+      expect(files.find(line => line.endsWith('/' + name))).toMatch(/^-rwxr-xr-x/);
+    }
+    expect(files.find(line => line.endsWith('/lib/data'))).toMatch(/^-rw-r--r--/);
+  });
+
   it.runIf(!windows)('preserves POSIX arguments, exit status, runtime flags and host PID', () => {
     checkForwarding(stage().bundle);
   });

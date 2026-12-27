@@ -191,6 +191,20 @@ if [ "$OSFAM" = "win32" ]; then
 else
   ARCHIVE="$OUT/codegraph-${TARGET}.tar.gz"
   # --no-xattrs: don't embed macOS xattrs that make GNU tar warn on Linux.
-  tar --no-xattrs -czf "$ARCHIVE" -C "$WORK" "codegraph-${TARGET}"
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      # Git Bash on NTFS can lose the executable bit on an ELF binary even
+      # after chmod. Set it in the archive for just the two entry points.
+      BASE="codegraph-${TARGET}"
+      tar --no-xattrs -cf "$WORK/bundle.tar" -C "$WORK" \
+        --exclude="$BASE/node" --exclude="$BASE/bin/codegraph" "$BASE"
+      tar --no-xattrs -rf "$WORK/bundle.tar" -C "$WORK" --mode=0755 \
+        "$BASE/node" "$BASE/bin/codegraph"
+      gzip -c "$WORK/bundle.tar" > "$ARCHIVE"
+      ;;
+    *)
+      tar --no-xattrs -czf "$ARCHIVE" -C "$WORK" "codegraph-${TARGET}"
+      ;;
+  esac
 fi
 echo "[bundle] wrote ${ARCHIVE} ($(du -h "$ARCHIVE" | cut -f1))"

@@ -2,6 +2,8 @@
 
 # CodeGraph
 
+[Android 内核索引优化版 · Linux 与 Windows 编译、部署和验证](docs/kernel-build.zh-CN.md)
+
 Already installed? Run `codegraph upgrade`
 
 Follow [@getcodegraph](https://x.com/getcodegraph) on X for updates.
